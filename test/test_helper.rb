@@ -35,6 +35,33 @@ else
 end
 DatabaseCleaner.strategy = :truncation
 
+# Chrome 158 rejects the "*" origin that Capybara 3.40.0 passes when resetting a session, so clear all
+# cookies, plus the local storage of each origin the tab visited.  Remove once a Capybara release fixes
+# https://github.com/teamcapybara/capybara/issues/2865
+if Capybara::VERSION == "3.40.0"
+  require "selenium-webdriver"
+  require "capybara/selenium/driver"
+  require "capybara/selenium/driver_specializations/chrome_driver"
+
+  module ChromeWildcardOriginWorkaround
+    private
+
+    def execute_cdp(command, params = {})
+      return super unless command == "Storage.clearDataForOrigin" && params[:origin] == "*"
+
+      super("Network.clearBrowserCookies")
+      return unless params[:storageTypes].include?("local_storage")
+
+      visited_urls = super("Page.getNavigationHistory")["entries"].map { |entry| entry["url"] }
+      visited_urls.grep(/\Ahttp/).map { |url| Addressable::URI.parse(url).origin }.uniq.each do |origin|
+        super(command, { origin: origin, storageTypes: "local_storage" })
+      end
+    end
+  end
+
+  Capybara::Selenium::Driver::ChromeDriver.prepend(ChromeWildcardOriginWorkaround)
+end
+
 require "minitest/reporters"
 Minitest::Reporters.use! Minitest::Reporters::SpecReporter.new
 
